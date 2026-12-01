@@ -22,7 +22,7 @@ The enclosing PNA chunk length determines the payload length; there is no additi
 - `aCLS` is optional and may appear at most once in an entry.
 - It may appear anywhere between `FHED` and `FEND`, with no ordering dependency on other ancillary chunks. Existing critical-chunk ordering constraints, including consecutive `FDAT` chunks, still apply.
 - The same rules apply to the entries embedded in a solid stream (`SDAT`). `aCLS` is not metadata of the enclosing solid entry itself.
-- The common format does not restrict `FHED.Entry kind`. Individual ACL formats may have semantic limitations. For a symbolic link, the ACL describes the link itself, not its target. For a hard link the ACL concerns the shared object. Conflicting metadata on entries referring to one object is not a wire-format error; reconciliation is implementation policy.
+- The common format does not restrict `FHED.Entry kind`. Individual ACL formats may have semantic limitations. For a symbolic link, the ACL describes the link itself, not its target. For hard links that share an underlying object, the ACL concerns that shared object. The PNA directory-hard-link representation also covers native directory links such as NTFS junctions (see section 4.2.4.1 of the chunk specifications); the ACL describes the object represented by the entry, without imposing target traversal. Conflicting metadata on entries referring to one object is not a wire-format error; reconciliation is implementation policy.
 - Absence of `aCLS` means no ACL is recorded by this chunk, not that the source object's ACL was empty or nonexistent.
 - Within a payload, absence, empty ACLs and other states are defined by the particular ACL model. A component with no recorded ACL data makes no assertion about acquisition success or the completeness of the source ACL. No per-component acquisition marker or separate deletion instruction is encoded.
 
@@ -63,7 +63,7 @@ A known format's payload is bounded by the enclosing chunk; the payload must not
 
 The ACL describes rules for an entry; it does not redefine the entry's owner or owning group. Owner facets (`fUId`, `fGId`, `fONm`, `fGNm`, `fOSi`, `fGSi`) remain responsible for ownership metadata. Special principals that denote an object's owner or owning group are relative references to that object. Owner facets need not be present for the ACL payload to be structurally valid. Named principals within an ACL are independent of the entry's ownership facets.
 
-The ACL and `fMOd` describe their respective model-specific permission information. The special mode bits (set-user-ID, set-group-ID and sticky) in `fMOd` remain independent information. An audit-only component does not replace ordinary access permissions. Model-specific relationships are given below; this specification does not prescribe a restoration precedence.
+The ACL and `fMOd` describe permission information according to their respective models. The special mode bits (set-user-ID, set-group-ID and sticky) in `fMOd` remain independent information. An audit-only component does not replace ordinary access permissions. Model-specific relationships are given below; this specification does not prescribe a restoration precedence.
 
 An inconsistency between independent ancillary chunks does not make the ACL encoding malformed. An editor that does not understand an ACL may legally modify another ancillary chunk without updating the ACL; the format must remain interpretable afterward. Diagnostics, strict restoration, and best-effort behavior are implementation policy.
 
@@ -105,7 +105,7 @@ The Qualifier, Name length, and Name fields are present only for `USER` and `GRO
 
 The Permissions byte uses bit 2 for read, bit 1 for write, and bit 0 for execute/search. Bits 3–7 are reserved and must be zero in this format. Tags other than 0–5 and nonzero reserved bits do not have defined POSIX.1e v1 representations.
 
-The qualifier is a numeric UID for `USER` or numeric GID for `GROUP`. The name, when present, is an alternative representation of the same principal. Its length counts bytes, not characters; a length of zero denotes no name. The bytes are subject to the principal-name representation of the ACL model and environment; PNA does not impose UTF-8, another character encoding, or normalization. No name-to-ID lookup, priority, or identity mapping method is specified. The numeric qualifier is mandatory for these tags; zero is an ordinary numeric value, not a missing-value sentinel.
+The qualifier is a numeric UID for `USER` or numeric GID for `GROUP`. The name, when present, is an alternative representation of the same principal. Its length counts bytes, not characters; a length of zero denotes no name. The bytes are subject to the principal-name representation of the ACL model and environment; PNA does not impose UTF-8, another character encoding, or normalization. The optional name facet is bounded by its 16-bit length field (65535 bytes). No name-to-ID lookup, priority, or identity mapping method is specified. The numeric qualifier is mandatory for these tags; zero is an ordinary numeric value, not a missing-value sentinel.
 
 `USER_OBJ` and `GROUP_OBJ` refer to the object's owner and owning group, respectively, without embedding their identifiers.
 
@@ -230,7 +230,7 @@ This format uses a Microsoft self-relative security descriptor to record DACL an
 
 The descriptor starts immediately after the Format ID. It uses the revision 1 [MS-DTYP security descriptor](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-dtyp/7d4dac05-9cef-4563-a058-f108abecce1d) layout with the self-relative control bit set. Offsets are relative to the beginning of the descriptor, not the Format ID. The native representation is little-endian except for fields with separately defined encodings, such as SID identifier authorities.
 
-The Owner and Group offsets must be zero; the corresponding identities are not embedded in the payload. Owner facets in PNA are independent. Preserve the descriptor's CONTROL bits, including `SE_OWNER_DEFAULTED` and `SE_GROUP_DEFAULTED`, and its second header byte (including resource-manager control information when applicable). No bit is cleared solely because the owner or group offset is zero. This ACL projection is not required to satisfy the owner/group presence requirements of a complete descriptor for a particular Windows operation.
+The Owner and Group offsets must be zero; the corresponding identities are not embedded in the payload. Owner facets in PNA are independent. Preserve the descriptor's CONTROL bits, including `SE_OWNER_DEFAULTED` and `SE_GROUP_DEFAULTED`, and its second header byte (including resource-manager control information when applicable). No bit is cleared solely because the owner or group offset is zero. When a component is omitted from a partial record, its PRESENT bit and offset describe the recorded descriptor rather than the unrecorded source component; other control information is retained without normalizing it merely to satisfy an application API. This ACL projection is not required to satisfy the owner/group presence requirements of a complete descriptor for a particular Windows operation.
 
 The fixed header is 20 bytes. A nonzero ACL offset must be aligned to four bytes, be outside the header, and identify an ACL contained within the descriptor. ACL headers, declared sizes, ACE counts and ACE sizes must be consistent with the contained data. ACE sizes must include their headers, respect the native four-byte alignment and remain inside the declared ACL bounds. Native ACL padding is not interpreted as additional ACEs. No fixed ordering of the offset targets is imposed.
 
@@ -274,7 +274,7 @@ The representation distinguishes three cases:
 - `ace_count = 0xFFFFFFFF`: absence of an ACL is explicitly recorded.
 - Any other count: an ACL is recorded, including an empty ACL when the count is zero.
 
-The sentinel is based on the Darwin `KAUTH_FILESEC_NOACL` constant. For the draft, the fixed header is retained even when the sentinel is used; the ACL flags carry no defined ACL semantics in that case. All values of the ACL flags field are permitted in this state; the field is retained without assigning it any ACL semantics. The sentinel is never interpreted as an array length. A known payload must contain exactly the records indicated by its count, with no trailing data.
+The sentinel is based on the Darwin `KAUTH_FILESEC_NOACL` constant. The fixed header is retained even when the sentinel is used; all ACL flags values are permitted and have no assigned ACL semantics in that state. The sentinel is never interpreted as an array length. For other counts, the payload contains exactly that number of ACE records. No trailing data is permitted.
 
 ### 6.2. ACE representation
 
@@ -301,7 +301,7 @@ Principal kinds:
 
 The encoding for `id_present` is 0 (absent) or 1 (present). Other values have no defined layout. The UUID is required; numeric ID and name are independently optional for every principal kind, including Unknown. A numeric ID for a known user or group is a UID or GID, respectively. No UID/GID class is implied by an Unknown principal kind. Unassigned principal kind values retain the same field layout and may be preserved uninterpreted.
 
-The identity facets describe the same principal. Identity resolution, lookup order, and the choice of facets used when restoring the ACL are not specified. Names retain the bytes of the applicable principal-name representation; PNA imposes no additional character encoding or normalization constraint.
+The identity facets describe the same principal. Identity resolution, lookup order, and the choice of facets used when restoring the ACL are not specified. Names retain the bytes of the applicable principal-name representation; PNA imposes no additional character encoding or normalization constraint. The optional name facet is bounded by its 16-bit length field (65535 bytes).
 
 ### 6.3. Flags and access rights
 
