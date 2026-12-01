@@ -2,9 +2,9 @@
 
 ## Status
 
-Work in progress for the PNA 0.0 specification. The chunk type and format IDs below are proposed allocations, not registered assignments. The common structure, POSIX.1e, extended NFSv4 family, and Darwin layouts record the current design decisions. The Windows NT layout is provisional; all draft formats require further validation and must not be treated as finalized wire formats. Open questions and validation work are listed separately at the end.
+Candidate specification for PNA 0.0. The chunk type and public Format IDs are proposed allocations, not yet registered assignments. This revision incorporates the agreed wire-format decisions; it is not a final adoption.
 
-This draft specifies the on-wire representation and its meaning, not how an implementation obtains ACLs, resolves principals, converts security models, or restores metadata on a filesystem.
+This document specifies the representation of recorded ACL data and its meaning, not acquisition completeness, principal resolution, cross-model conversion, or filesystem application. The retention of Windows owner/group defaulted control bits assumes the pending native validation succeeds; see the non-normative review note in section 8.
 
 ## 1. `aCLS` Access control list
 
@@ -22,8 +22,9 @@ The enclosing PNA chunk length determines the payload length; there is no additi
 - `aCLS` is optional and may appear at most once in an entry.
 - It may appear anywhere between `FHED` and `FEND`, with no ordering dependency on other ancillary chunks. Existing critical-chunk ordering constraints, including consecutive `FDAT` chunks, still apply.
 - The same rules apply to the entries embedded in a solid stream (`SDAT`). `aCLS` is not metadata of the enclosing solid entry itself.
-- The common format does not restrict `FHED.Entry kind`. Individual ACL formats may have semantic limitations. For a symbolic link, the ACL describes the link itself, not its target. How to reconcile ACLs for entries sharing one underlying filesystem object is outside the common binary layout; see open questions.
+- The common format does not restrict `FHED.Entry kind`. Individual ACL formats may have semantic limitations. For a symbolic link, the ACL describes the link itself, not its target. For a hard link the ACL concerns the shared object. Conflicting metadata on entries referring to one object is not a wire-format error; reconciliation is implementation policy.
 - Absence of `aCLS` means no ACL is recorded by this chunk, not that the source object's ACL was empty or nonexistent.
+- Within a payload, absence, empty ACLs and other states are defined by the particular ACL model. A component with no recorded ACL data makes no assertion about acquisition success or the completeness of the source ACL. No per-component acquisition marker or separate deletion instruction is encoded.
 
 Proposed addition to the summary of standard chunks (section 4.3):
 
@@ -35,16 +36,16 @@ Proposed addition to the summary of standard chunks (section 4.3):
 
 A Format ID identifies both an ACL model and an encoding of that model. An incompatible encoding revision requires a different public Format ID; an existing public ID must not be redefined.
 
-| Value | Format | Draft status |
-|:------|:-------|:-------------|
-| `0x0000` | Reserved (invalid Format ID) | Agreed |
-| `0x0001` | POSIX.1e ACL v1 | Layout agreed |
-| `0x0002` | PNA Extended NFSv4 ACL v1 | Layout agreed; mapping requires validation |
-| `0x0003` | Windows NT ACL v1 | Provisional layout; coverage details require validation |
-| `0x0004` | Darwin ACL v1 | Layout agreed; field details and mapping require validation |
-| `0x0005` | PNA Extended NFSv4.1 ACL v1 | Layout agreed; mapping requires validation |
-| `0x0006`–`0x7FFF` | Reserved for future public formats | Proposed range |
-| `0x8000`–`0xFFFF` | Private formats | Agreed approach |
+| Value | Format |
+|:------|:-------|
+| `0x0000` | Reserved (invalid Format ID) |
+| `0x0001` | POSIX.1e ACL v1 |
+| `0x0002` | PNA Extended NFSv4 ACL v1 |
+| `0x0003` | Windows NT ACL v1 |
+| `0x0004` | Darwin ACL v1 |
+| `0x0005` | PNA Extended NFSv4.1 ACL v1 |
+| `0x0006`–`0x7FFF` | Reserved for future public formats |
+| `0x8000`–`0xFFFF` | Private formats |
 
 Private format meanings are defined by agreement among participating implementations. Private values are not globally unique; the specification does not establish a collision-avoidance mechanism. An implementation must not infer a private format's meaning merely from an unfamiliar identifier.
 
@@ -54,19 +55,23 @@ An `aCLS` chunk shorter than two bytes cannot contain a Format ID. A reserved in
 
 An unknown nonzero Format ID does not by itself make an archive invalid. Its payload is opaque. Implementations may ignore it or preserve it without interpretation. Editors handling an unsupported format should treat it as an unrecognized unsafe-to-copy chunk under [Chunk Ordering Rules](../chunk_ordering_rules/index.md), including the restrictions on changes to critical chunks. Unknown ACL information must not be mistaken for an empty ACL.
 
+Unknown semantic values within a known, structurally defined field are not malformed merely because their meaning is unknown. Retain them without assigning an interpretation when preserving the ACL. An unknown layout discriminator for which no field boundaries are defined prevents interpretation of the affected payload; it must not be guessed or treated as a known arm. Explicit structural restrictions in each format still apply.
+
 A known format's payload is bounded by the enclosing chunk; the payload must not be parsed into another chunk. Counts, lengths, and arithmetic must be checked against available data. Implementation resource limits and error-reporting policy are distinct from the wire format.
 
 ### 1.4. Relationship to ownership and mode
 
 The ACL describes rules for an entry; it does not redefine the entry's owner or owning group. Owner facets (`fUId`, `fGId`, `fONm`, `fGNm`, `fOSi`, `fGSi`) remain responsible for ownership metadata. Special principals that denote an object's owner or owning group are relative references to that object. Owner facets need not be present for the ACL payload to be structurally valid. Named principals within an ACL are independent of the entry's ownership facets.
 
-Where an ACL format describes ordinary access permissions, the ACL is authoritative for those permissions when it is interpreted. The special mode bits (set-user-ID, set-group-ID and sticky) in `fMOd` remain independent information. An audit-only component does not replace ordinary access permissions. Model-specific details are given below.
+The ACL and `fMOd` describe their respective model-specific permission information. The special mode bits (set-user-ID, set-group-ID and sticky) in `fMOd` remain independent information. An audit-only component does not replace ordinary access permissions. Model-specific relationships are given below; this specification does not prescribe a restoration precedence.
 
 An inconsistency between independent ancillary chunks does not make the ACL encoding malformed. An editor that does not understand an ACL may legally modify another ancillary chunk without updating the ACL; the format must remain interpretable afterward. Diagnostics, strict restoration, and best-effort behavior are implementation policy.
 
+ACL information may also occur in `xATR`, AppleDouble data, or legacy private chunks. Their coexistence or disagreement with `aCLS` is not a structural violation. This specification neither prohibits duplication nor mandates precedence among these representations.
+
 ## 2. POSIX.1e ACL v1 (`0x0001`)
 
-The payload represents the POSIX.1e access ACL and optional default ACL. All integers are unsigned and encoded in network byte order. Fields are packed without alignment padding.
+The payload represents the POSIX.1e access ACL and default ACL independently. All integers are unsigned and encoded in network byte order. Fields are packed without alignment padding.
 
 | Field | Size | Description |
 |:------|-----:|:------------|
@@ -75,7 +80,7 @@ The payload represents the POSIX.1e access ACL and optional default ACL. All int
 | Default entry count | 4 bytes | Number of ACEs in the default ACL |
 | Default entries | variable | That number of POSIX ACEs |
 
-The access ACL contains at least three ACEs. A zero default entry count denotes an absent default ACL; a nonzero count denotes a complete default ACL. Default ACLs have directory-specific semantics. No count is a marker for failed acquisition. The payload contains no trailing fields or bytes.
+Each count is zero or at least three. Zero means that no ACL entries of the corresponding component are recorded; nonzero counts describe a POSIX.1e ACL satisfying section 2.2. A zero count does not assert acquisition completeness or prescribe clearing a destination ACL. Both counts may be zero. Default ACLs have directory-specific semantics. The payload contains no trailing fields or bytes.
 
 ### 2.1. POSIX ACE
 
@@ -85,7 +90,7 @@ The access ACL contains at least three ACEs. A zero default entry count denotes 
 | Permissions | 1 byte | POSIX read/write/execute bits |
 | Qualifier | 8 bytes, conditional | UID or GID |
 | Name length | 2 bytes, conditional | Length of Name in bytes |
-| Name | n bytes, conditional | UTF-8 name |
+| Name | n bytes, conditional | Principal name bytes |
 
 The Qualifier, Name length, and Name fields are present only for `USER` and `GROUP` tags. No placeholder qualifier or name fields occur for other tags.
 
@@ -100,19 +105,19 @@ The Qualifier, Name length, and Name fields are present only for `USER` and `GRO
 
 The Permissions byte uses bit 2 for read, bit 1 for write, and bit 0 for execute/search. Bits 3–7 are reserved and must be zero in this format. Tags other than 0–5 and nonzero reserved bits do not have defined POSIX.1e v1 representations.
 
-The qualifier is a numeric UID for `USER` or numeric GID for `GROUP`. The name, when present, is an alternative representation of the same principal. Its length counts UTF-8 bytes, not characters; a length of zero denotes no name. No Unicode normalization form is required. Invalid UTF-8 is not a valid Name field. No name-to-ID lookup, priority, or identity mapping method is specified. The numeric qualifier is mandatory for these tags; zero is an ordinary numeric value, not a missing-value sentinel.
+The qualifier is a numeric UID for `USER` or numeric GID for `GROUP`. The name, when present, is an alternative representation of the same principal. Its length counts bytes, not characters; a length of zero denotes no name. The bytes are subject to the principal-name representation of the ACL model and environment; PNA does not impose UTF-8, another character encoding, or normalization. No name-to-ID lookup, priority, or identity mapping method is specified. The numeric qualifier is mandatory for these tags; zero is an ordinary numeric value, not a missing-value sentinel.
 
 `USER_OBJ` and `GROUP_OBJ` refer to the object's owner and owning group, respectively, without embedding their identifiers.
 
 ### 2.2. ACL validity and interpretation
 
-Each access ACL and each nonempty default ACL is interpreted independently under POSIX.1e ACL semantics. Each contains exactly one `USER_OBJ`, `GROUP_OBJ`, and `OTHER` ACE; at most one `MASK`; and no duplicate numeric qualifiers within the same named tag. A `MASK` is required if a `USER` or `GROUP` ACE is present. A mask without named ACEs is permitted. Numeric UID and GID are distinct identifier classes. ACE order is not significant; decoders must not require a canonical order.
+Each nonempty access ACL and each nonempty default ACL is interpreted independently under POSIX.1e ACL semantics. Each contains exactly one `USER_OBJ`, `GROUP_OBJ`, and `OTHER` ACE; at most one `MASK`; and no duplicate numeric qualifiers within the same named tag. A `MASK` is required if a `USER` or `GROUP` ACE is present. A mask without named ACEs is permitted. Numeric UID and GID are distinct identifier classes. ACE order is not significant; decoders must not require a canonical order.
 
-A default ACL describes inheritance for newly created objects, not ordinary access to the containing directory. A nonempty default ACL on a non-directory has no valid POSIX default ACL semantics; the exact treatment by an archive editor or extractor is a separate concern (see open questions).
+A default ACL describes inheritance for newly created objects, not ordinary access to the containing directory. A nonempty default ACL on an object for which the model does not define default ACLs is a contextual applicability issue, not a restriction on entry kind in the binary format.
 
 ### 2.3. Relationship to `fMOd`
 
-For this format, the access ACL is authoritative for the nine ordinary POSIX permission bits if both representations are interpreted. Owner bits correspond to `USER_OBJ`; group-class bits correspond to `MASK` when present, otherwise `GROUP_OBJ`; other bits correspond to `OTHER`. The special mode bits are not encoded in the ACL. Disagreement with the `fMOd` ordinary bits does not invalidate the wire representation of either chunk.
+In a nonempty access ACL, the nine ordinary POSIX permission bits correspond to the ACL entries as follows. Owner bits correspond to `USER_OBJ`; group-class bits correspond to `MASK` when present, otherwise `GROUP_OBJ`; other bits correspond to `OTHER`. The special mode bits are not encoded in the ACL. Disagreement with the `fMOd` ordinary bits does not invalidate the wire representation of either chunk.
 
 ### 2.4. Encoder recommendations (non-normative)
 
@@ -128,7 +133,7 @@ The payload consists of a variable-length array of PNA NFS ACEs. The unsigned 32
 
 ### 3.1. Common ACE and principal representation
 
-The following XDR-style declarations define the PNA-specific wire structure. Type, flag and access-mask values refer to the corresponding NFSv4 ACE fields in RFC 8881 §6.2.1. The UTF-8 field below is an XDR variable-length opaque byte sequence interpreted as UTF-8 (corresponding to `utf8str_mixed`).
+The following XDR-style declarations define the PNA-specific wire structure. Type, flag and access-mask values refer to the corresponding NFSv4 ACE fields in RFC 8881 §6.2.1. The UTF-8 field below is an XDR variable-length opaque byte sequence containing valid UTF-8, following the NFS principal-name character encoding. The PNA extension also permits local names without protocol domain qualification; it does not impose NFS RPC name preparation or lookup as an archive validity condition.
 
 ```c
 typedef opaque pna_utf8<>;
@@ -172,36 +177,34 @@ The access mask and flag assignments are those of RFC 8881 §6.2.1.3 and §6.2.1
 
 ACE order is significant and is part of the represented ACL. Repeated principals and ACEs are allowed. An array of zero ACEs denotes an explicitly recorded empty ACL, not an absent ACL.
 
-Unknown mask and flag bits remain representable at the binary level; this draft assigns no meaning to them. They must not be silently interpreted as defined permissions. The handling of unknown ACE types and unrecognized special identifiers is an open semantic question; no additional wire fields are implied. Whether a particular operating system or server accepts any ACL is not a binary validity condition.
+Unknown mask and flag bits remain representable at the binary level; this draft assigns no meaning to them. They must not be silently interpreted as defined permissions. Unknown ACE types and unrecognized special identifiers with a defined wire layout remain representable and uninterpreted. XDR padding bytes must be zero; the optional-data discriminator must be 0 or 1. An unassigned principal union discriminator has no defined arm layout and cannot be interpreted as a known ACE. Whether a particular operating system or server accepts any ACL is not a binary validity condition.
 
 ## 4. PNA Extended NFSv4.1 ACL v1 (`0x0005`)
 
-This format represents the NFSv4.1 DACL and/or SACL with their independent ACL-wide flags, using the same ACE extension and XDR rules as section 3. It is based on RFC 8881 §6.2.2, §6.2.3 and §6.4.3.2; it is not byte-compatible with their standard attribute encodings.
+This format represents the NFSv4.1 DACL and SACL with independent ACL-wide flags, using the same ACE extension and XDR encoding rules as section 3. It is based on RFC 8881 §6.2.2, §6.2.3 and §6.4.3.2; it is not byte-compatible with the standard NFS attribute encodings.
 
 | Field | Size | Description |
 |:------|-----:|:------------|
-| Presence | 4 bytes | Component presence bitmask |
-| DACL | variable, conditional | Encoded `pna_nfsacl41` if bit 0 is set |
-| SACL | variable, conditional | Encoded `pna_nfsacl41` if bit 1 is set |
+| DACL flags | 4 bytes | DACL-wide flags |
+| DACL ACE count | 4 bytes | DACL ACE count or absence sentinel |
+| DACL ACEs | variable | DACL ACEs, if any |
+| SACL flags | 4 bytes | SACL-wide flags |
+| SACL ACE count | 4 bytes | SACL ACE count or absence sentinel |
+| SACL ACEs | variable | SACL ACEs, if any |
 
-When both components are present, DACL precedes SACL. No additional per-component boolean or length is stored. A component that is not present occupies zero bytes.
+The DACL always precedes the SACL. Both pairs of flags and count fields are always present, in network byte order. ACEs have the `pna_nfsace4` encoding from section 3.1, with XDR alignment relative to the beginning of the payload.
 
-| Presence bit | Meaning |
-|:-------------|:--------|
-| 0 | DACL recorded |
-| 1 | SACL recorded |
-| 2–31 | Reserved |
+For either component:
 
-The proposed validity rule is that reserved bits are zero and at least one component is present (final confirmation pending). A component that is not recorded is distinct from a recorded component with zero ACEs.
+| ACE count | Meaning |
+|:----------|:--------|
+| `0xFFFFFFFF` | No ACL for this component is represented; no ACE records follow |
+| `0` | Empty ACL |
+| Other values | Number of ACE records that follow |
 
-```c
-struct pna_nfsacl41 {
-    unsigned int flags;
-    pna_nfsace4 aces<>;
-};
-```
+The absence sentinel is a PNA extension, not an NFS protocol array length. It cannot collide with a realizable ACE count within a PNA chunk. The flags field is retained at its full width even for the absence sentinel; no additional meaning or restriction is assigned to flags in that state. Either or both components may use the sentinel. No assertion about acquisition completeness is encoded.
 
-The XDR `aces` array has a 32-bit count followed by that number of ACEs. The ACL-wide flag values are defined by RFC 8881 §6.4.3.2:
+The ACL-wide flag values are those of RFC 8881 §6.4.3.2:
 
 | Flag | Value |
 |:-----|:------|
@@ -209,61 +212,47 @@ The XDR `aces` array has a 32-bit count followed by that number of ACEs. The ACL
 | `ACL4_PROTECTED` | `0x00000002` |
 | `ACL4_DEFAULTED` | `0x00000004` |
 
-DACL contains ALLOW/DENY ACEs; SACL contains AUDIT/ALARM ACEs. Their sequence and flags are independent. As in section 3, unknown bits have no assigned interpretation in this draft. The entire payload is consumed by the declared components.
+Known ACE types in DACL are ALLOW and DENY; known ACE types in SACL are AUDIT and ALARM. An ACE with a known type belonging to the other component is not valid in this representation. Unknown types with the defined ACE layout are retained without assigning them known semantics or moving them between components. ACE order and flags are independent for each component. Unknown flag bits are representable; their meanings are not assigned by this version. The entire payload is consumed by the defined fields.
 
 ### 4.1. Relationship to `fMOd` (both NFSv4 formats)
 
 Ordinary access permissions are described by the combined NFSv4 ACL or by the NFSv4.1 DACL when present. A SACL alone describes auditing/alarm rules and does not supersede ordinary permissions. The special POSIX mode bits remain separate `fMOd` information. No POSIX.1e-specific one-to-one relationship between ACEs and ordinary mode bits is imposed on either NFSv4 format. Inconsistency is not a structural violation of the ACL payload. See RFC 8881 §6.3–6.4 for the model's mode interaction.
 
-## 5. Windows NT ACL v1 (`0x0003`) — provisional layout
+## 5. Windows NT ACL v1 (`0x0003`)
 
-This format uses a Microsoft self-relative security descriptor to record DACL and SACL information without embedding the file's owner and primary group identities. It is not intended to preserve the entire original security descriptor byte for byte.
+This format uses a Microsoft self-relative security descriptor to record DACL and SACL information without embedding the object's owner and primary group identities. It is not intended to preserve the entire original security descriptor byte for byte.
 
 ### 5.1. Payload
 
 | Field | Type | Description |
 |:------|:-----|:------------|
-| coverage | u8 | One-byte bitmap of recorded ACL components |
 | security_descriptor | bytes | Native self-relative security descriptor, in its original external encoding |
 
-The descriptor is based on the [MS-DTYP security descriptor](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-dtyp/7d4dac05-9cef-4563-a058-f108abecce1d) and the Windows self-relative representation. Its offsets are relative to the beginning of the descriptor, not the coverage field or the chunk. The native representation is little-endian except for fields with separately defined encodings (e.g. SID identifier authorities).
+The descriptor starts immediately after the Format ID. It uses the revision 1 [MS-DTYP security descriptor](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-dtyp/7d4dac05-9cef-4563-a058-f108abecce1d) layout with the self-relative control bit set. Offsets are relative to the beginning of the descriptor, not the Format ID. The native representation is little-endian except for fields with separately defined encodings, such as SID identifier authorities.
 
-The Owner and Group offsets are zero; those identities are not stored in this payload. Owner facets in PNA are independent. Applicable descriptor control flags and native ordered ACE data are retained. The precise validation profile for owner/group omission, NULL ACLs and control flags must be reconciled with the documented Windows API and protocol representations before this format is finalized.
+The Owner and Group offsets must be zero; the corresponding identities are not embedded in the payload. Owner facets in PNA are independent. Preserve the descriptor's CONTROL bits, including `SE_OWNER_DEFAULTED` and `SE_GROUP_DEFAULTED`, and its second header byte (including resource-manager control information when applicable). No bit is cleared solely because the owner or group offset is zero. This ACL projection is not required to satisfy the owner/group presence requirements of a complete descriptor for a particular Windows operation.
 
-### 5.2. Coverage
+The fixed header is 20 bytes. A nonzero ACL offset must be aligned to four bytes, be outside the header, and identify an ACL contained within the descriptor. ACL headers, declared sizes, ACE counts and ACE sizes must be consistent with the contained data. ACE sizes must include their headers, respect the native four-byte alignment and remain inside the declared ACL bounds. Native ACL padding is not interpreted as additional ACEs. No fixed ordering of the offset targets is imposed.
 
-The agreed direction permits DACL-only archives as well as records containing both DACL and SACL. Coverage is a statement of which complete ACL components the archived descriptor represents; it is **not** a record of acquisition success, failure, causes, or the API flags used. Such operational details belong to the encoder, not the wire format. In particular, a missing SACL from a DACL-only record does not assert that the source object had no SACL.
+### 5.2. ACL states
 
-Proposed bit assignments (not yet frozen):
+For each DACL or SACL, the native PRESENT bit and offset define the represented state:
 
-| Bit | Recorded component |
-|:----|:-------------------|
-| 0 | Complete DACL |
-| 1 | Complete SACL |
-| 2–7 | Reserved |
+| PRESENT bit | ACL offset | Meaning |
+|:------------|:-----------|:--------|
+| 0 | 0 | Absent ACL in the recorded descriptor |
+| 1 | 0 | NULL ACL |
+| 1 | nonzero | Present ACL (empty if its ACE count is zero) |
 
-At least one ACL component is to be recorded when `aCLS` is present. This permits DACL-only, SACL-only, and DACL-plus-SACL records; whether the symmetric SACL-only case is needed in practice is not a condition on the basic representation. No individual SACL ACE-category coverage bits are defined in this version. If only part of the SACL is available, an encoder must not present it as a complete SACL; it can omit SACL coverage (recording just the DACL if present) or fail according to its own policy. The coverage field is fixed at one byte (u8); reserved-bit validity remains to be finalized.
+A nonzero offset with PRESENT clear is inconsistent with this representation. Absent, NULL and empty are distinct native states; in particular, a NULL DACL and an empty DACL have different access-check semantics. Absent does not assert source acquisition completeness. Both components may be absent. The other CONTROL bits retain their native meanings where applicable; the format does not require a particular filesystem to reproduce every control bit or construction state.
 
-A successful query using a similarly named Windows flag is not by itself proof that the entire SACL was captured: for example, [MS-FSA §2.1.5.14](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-fsa/0a9f223c-b258-4f61-8b59-92f970341400) distinguishes SACL and label requests. This is an encoder concern, not extra on-wire provenance.
+There is no independent component bitmap, category bitmap or acquisition-completeness marker. An encoder may record a DACL, a SACL, both, or the representable subset of native ACL information that it has chosen to record. A SACL containing only some categories of ACEs does not assert that unrepresented categories were absent from the source. No category-clearing operation is implied by the absence of an ACE. Selection of restoration operations is outside this wire format.
 
-### 5.3. Recorded ACL states
+### 5.3. Native ACEs and semantics
 
-For each fully covered ACL, the intended interpretation is:
+DACL ACEs record discretionary access rules. SACL ACEs include auditing, integrity labels and other system security information; a SACL is not an audit log. Preserve native ACL and ACE formats, SID representations, ACE order, object GUIDs, application/callback data, and inheritance information. Unknown ACE data can be retained opaquely within structurally valid native boundaries without implying that the ACE can be interpreted or applied.
 
-| Covered | PRESENT bit | ACL offset | Meaning |
-|:--------|:------------|:-----------|:--------|
-| No | n/a | n/a | This ACL component is not represented; no claim about source absence |
-| Yes | 0 | 0 | ACL absent |
-| Yes | 1 | 0 | NULL ACL |
-| Yes | 1 | nonzero | Present ACL (empty if its ACE count is zero) |
-
-The absent and NULL representations must remain distinct; in particular a NULL DACL and an empty DACL have different access-check semantics. If an ACL component is not covered, its absent-looking descriptor fields do not convey source absence. Conversely, a covered component with its PRESENT bit clear records an absent ACL. The exact descriptor validity and coverage/control-field combinations, including canonical values for components not represented, remain to be specified.
-
-### 5.4. Native ACEs and semantics
-
-DACL ACEs record discretionary access rules. SACL ACEs include auditing, integrity labels and other system security information; a SACL is not an audit log. Preserve the native ACL and ACE formats, SID representations, ACE order, object GUIDs, application/callback data, and applicable inheritance information. Do not translate the payload into another ACL model or append separate principal names. Unknown ACE data can be retained opaquely where its boundaries can be validated; this does not imply that the ACE can be interpreted or applied.
-
-The native descriptor representation, coverage scope, individual SACL category definitions, control-bit semantics, and native round-trip require validation before the public wire format is frozen.
+The descriptor may be reconstructed with owner and group identities obtained from other PNA chunks. Those chunks are not required for structural validity of the ACL payload. The reconstruction and application of a descriptor are implementation concerns.
 
 ## 6. Darwin ACL v1 (`0x0004`)
 
@@ -285,7 +274,7 @@ The representation distinguishes three cases:
 - `ace_count = 0xFFFFFFFF`: absence of an ACL is explicitly recorded.
 - Any other count: an ACL is recorded, including an empty ACL when the count is zero.
 
-The sentinel is based on the Darwin `KAUTH_FILESEC_NOACL` constant. For the draft, the fixed header is retained even when the sentinel is used; the ACL flags carry no defined ACL semantics in that case. The exact sentinel/flags validity rule remains to be confirmed. The sentinel is never interpreted as an array length. A known payload must contain exactly the records indicated by its count, with no trailing data.
+The sentinel is based on the Darwin `KAUTH_FILESEC_NOACL` constant. For the draft, the fixed header is retained even when the sentinel is used; the ACL flags carry no defined ACL semantics in that case. All values of the ACL flags field are permitted in this state; the field is retained without assigning it any ACL semantics. The sentinel is never interpreted as an array length. A known payload must contain exactly the records indicated by its count, with no trailing data.
 
 ### 6.2. ACE representation
 
@@ -298,7 +287,7 @@ The sentinel is based on the Darwin `KAUTH_FILESEC_NOACL` constant. For the draf
 | id_present | u8 | Numeric ID presence indicator |
 | numeric_id | u64 (conditional) | Numeric UID or GID, present only when indicated |
 | name_length | u16 | Length in bytes of the optional name |
-| name | name_length bytes | UTF-8 name; zero length denotes no name |
+| name | name_length bytes | Principal name bytes; zero length denotes no name |
 
 The leading UUID, flags, and access mask correspond to the native external ACE representation. The remaining fields are PNA extensions. ACE order is meaningful and is retained.
 
@@ -310,9 +299,9 @@ Principal kinds:
 | 1 | User |
 | 2 | Group |
 
-The proposed encoding for `id_present` is 0 (absent) or 1 (present). The UUID is required; the numeric ID and name are optional. A numeric ID for a known user or group is a UID or GID, respectively. The validity and interpretation of a numeric ID with unknown principal kind remain to be decided. Other principal kinds and presence values are not assigned in this draft.
+The encoding for `id_present` is 0 (absent) or 1 (present). Other values have no defined layout. The UUID is required; numeric ID and name are independently optional for every principal kind, including Unknown. A numeric ID for a known user or group is a UID or GID, respectively. No UID/GID class is implied by an Unknown principal kind. Unassigned principal kind values retain the same field layout and may be preserved uninterpreted.
 
-The identity facets describe the same principal. Identity resolution, lookup order, and the choice of facets used when restoring the ACL are not specified. Nonempty names must be valid UTF-8; no normalization is prescribed.
+The identity facets describe the same principal. Identity resolution, lookup order, and the choice of facets used when restoring the ACL are not specified. Names retain the bytes of the applicable principal-name representation; PNA imposes no additional character encoding or normalization constraint.
 
 ### 6.3. Flags and access rights
 
@@ -334,7 +323,30 @@ The draft uses the bit assignments of Darwin's `kauth_ace` and `kauth_acl` rathe
 | 16 | Deferred inheritance |
 | 17 | No inheritance |
 
-The access mask follows the Darwin vnode ACL rights assignments. All three flag/mask fields are represented at their full 32-bit width. Filesystem-private bits can be retained without assigning portable meanings to them. The exact version-fixed rights table, reserved-bit semantics, and validity of unknown ACE kinds are pending; the reference to XNU does not automatically assign meaning to future XNU additions.
+The access mask uses the following Darwin vnode ACL rights assignments (bit positions are zero-based):
+
+| Bit | Right |
+|:----|:------|
+| 1 | Read data / list directory |
+| 2 | Write data / add file |
+| 3 | Execute / search |
+| 4 | Delete |
+| 5 | Append data / add subdirectory |
+| 6 | Delete child |
+| 7 | Read attributes |
+| 8 | Write attributes |
+| 9 | Read extended attributes |
+| 10 | Write extended attributes |
+| 11 | Read security |
+| 12 | Write security |
+| 13 | Take ownership |
+| 20 | Synchronize (Windows interoperability) |
+| 21 | Generic all |
+| 22 | Generic execute |
+| 23 | Generic write |
+| 24 | Generic read |
+
+All three flag/mask fields retain their full 32-bit widths. Generic rights are representable without requiring expansion in the archive. Filesystem-private bits and unknown ACE kinds, flags and rights are preserved without assigning portable meanings to them. Unlisted bits are uninterpreted by this version; vnode action modifiers are not assigned ACL right semantics merely because XNU defines them. The reference to XNU does not automatically assign meaning to future additions.
 
 No platform-specific maximum ACE count is imposed by the draft wire layout beyond the enclosing chunk size and sentinel reservation.
 
@@ -343,27 +355,24 @@ No platform-specific maximum ACE count is imposed by the draft wire layout beyon
 Darwin ACLs and POSIX mode bits can participate in the same authorization decision. The ACL does not replace the nine permission bits recorded by `fMOd` in the manner of a POSIX.1e access ACL. Both are independently meaningful. No requirement to derive or validate one from the other is introduced.
 
 File owner and group UUIDs are distinct from ACE principal UUIDs and are outside this payload. Existing owner information chunks remain independent of `aCLS`.
+
 ## 7. General implementation recommendations (non-normative)
 
 These recommendations are not additional wire-format validity constraints.
 
 - Preserve the recorded model and meaningful ACL information when practicable. Do not mistake representation, acquisition completeness, and successful application for the same guarantee. Equivalent effective permissions in a different environment cannot be guaranteed merely by copying the representation.
 - Identity lookup (including numeric versus name-based lookup), cross-model conversion, ACL acquisition, and filesystem application are implementation concerns. A model-specific storage structure should not force a shared principal-resolution policy.
-- Avoid silently treating unrecorded, unsupported, or incomplete ACL information as an empty ACL. Account for inherited permissions, ownership changes, and permission-setting operations that can change an ACL. Report loss of semantics according to the application's chosen policy.
+- Avoid silently treating an absent representation or unsupported ACL information as an empty ACL. Account for inherited permissions, ownership changes, and permission-setting operations that can change an ACL. Report loss of semantics according to the application's chosen policy.
 - Existing security considerations for unauthenticated ancillary metadata apply, including [§12.4.1](../recommendations_for_decoders/index.md#1241-unauthenticated-metadata). In per-entry mode, ACL metadata is not encrypted or authenticated merely because file contents are encrypted; authenticated encryption of the enclosing solid stream can protect embedded metadata.
 - Legacy CLI private chunks `faCl` and `faCe` are not standardized by this draft. Migration or read compatibility is an implementation matter; information already lost in an old encoding cannot be reconstructed by conversion.
 
-## 8. Open issues and validation checklist (not normative)
+## 8. Review status (non-normative)
 
-The following work remains before freezing public format assignments or merging this specification:
+The candidate incorporates the agreed representation choices: no acquisition-completeness fields, native ACL states retained, independent metadata chunks, 64-bit numeric identity facets, model-specific name encodings, and opaque preservation of structurally defined unknown semantic values.
 
-- **Common/registry:** confirm the proposed public chunk name, Format ID allocation, precise treatment of duplicate chunks and unknown supported-format values, and editor semantics for unknown private IDs. Verify final terminology against the existing chunk rules.
-- **POSIX.1e:** confirm directory-specific default-ACL validity versus contextual handling; verify byte-level test vectors, qualifier widths and all structural invariants against native APIs. Verify mode/ACL round-trip without promoting encoder recommendations into validation requirements.
-- **NFSv4 family:** validate that the local FreeBSD/UFS/OpenZFS ACL APIs map without semantic loss to the extended representation, including inherited flags, identity facets, and permissions. Confirm behavior of unknown ACE types/special identifiers and reserved presence bits. Recheck all referenced RFC clauses and extensions; the PNA representation intentionally differs from standard NFS wire attributes. Validate empty ACL and all component-presence combinations. Do not infer that a particular native API captures DACL/SACL just because the model can represent them.
-- **Windows NT:** independently verify owner/group-free self-relative descriptors with the documented APIs, descriptor validation, round-trip and applicable control flags; finalize the minimal two-component coverage encoding and reserved-bit semantics, complete-SACL semantics across SACL/LABEL and related security-information categories, descriptor validity for absent vs NULL vs empty, and restoration of inherited information. Owner/group defaulted flags and the limits of the existing owner facets need explicit decisions. Do not claim a successful native round-trip until tested.
-- **Darwin:** finalize the proposed presence-indicator values, numeric IDs with unknown principal kind, and flags in the no-ACL sentinel case. Freeze the native rights/flag values and unknown-kind/bit rules; validate UUID facets, empty vs absent vs unavailable ACLs, filesystem-private flags, native ACL APIs, inheritance metadata, and round-trip fixtures. Dedicated owner/group UUID chunks are deliberately deferred to a separate design.
-- **Entry kinds and overlapping metadata:** clarify conflicting ACLs on hard-link entries, directory-target links, semantics of `FHED.Entry kind = 4`, symlink restoration, and conflicts with ACL information in `xATR`, AppleDouble or legacy private chunks. Do not add an implicit dependency on other ancillary chunks.
-- **Validation and integration:** add binary fixtures, malformed/truncated input and oversized count tests, unknown-format preservation and editor tests, native round-trip tests, and integration with the specification's section 4.3 table, table of contents, encoder/decoder recommendations, and references. The Windows and Darwin layouts require further validation; no code or tests have been executed by this draft.
+Windows owner/group defaulted control-bit retention is conditional on the outstanding native validation of an owner/group-free descriptor and recombination with separately stored SIDs. For this candidate, success of that validation is assumed at the user's direction, not asserted as observed. The experimental implementation and fixtures for the earlier draft layout do not establish round-trip verification of the revised layout.
+
+Actual OS application, unsupported native setters, privilege constraints, editor behavior, encryption and product-wide CI are not wire-format adoption gates. Dedicated owner/group UUID chunks remain a separate design topic. Public registration and integration into the standard chunk list require the final adoption decision.
 
 ## References
 
@@ -378,7 +387,7 @@ The following work remains before freezing public format assignments or merging 
 - [Microsoft MS-DTYP, SECURITY_DESCRIPTOR](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-dtyp/7d4dac05-9cef-4563-a058-f108abecce1d)
 - [Microsoft GetSecurityInfo](https://learn.microsoft.com/en-us/windows/win32/api/aclapi/nf-aclapi-getsecurityinfo), [SetSecurityInfo](https://learn.microsoft.com/en-us/windows/win32/api/aclapi/nf-aclapi-setsecurityinfo)
 
-- [Apple XNU, kauth.h](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/kauth.h) (informative; version-fixed mapping pending)
+- [Apple XNU, kauth.h](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/kauth.h) (informative; the bit assignments for this format are fixed in section 6.3)
 - [Apple Libc, acl_translate.c](https://github.com/apple-oss-distributions/Libc/blob/main/posix1e/acl_translate.c) (informative)
 - [Microsoft SECURITY_INFORMATION](https://learn.microsoft.com/en-us/windows/win32/secauthz/security-information)
 - [Microsoft MS-FSA §2.1.5.14](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-fsa/0a9f223c-b258-4f61-8b59-92f970341400)
