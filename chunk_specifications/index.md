@@ -327,8 +327,6 @@ The length of the body excludes the flags field. After the body, the chunk MUST 
 | `0x80` | The attribute is required for correct interpretation of the file (Windows `FILE_NEED_EA`). |
 | `0x01`–`0x40` | Reserved bits. |
 
-Encoders MUST set reserved bits to zero when creating an attribute unless a specification defines their meaning. Editors that preserve an attribute SHOULD preserve its flags, including unknown bits. Decoders MUST NOT interpret unknown bits as known flags. A decoder that cannot restore a recorded flag SHOULD report the loss of that metadata. The flags field does not identify the originating operating system. Encoders MAY omit a zero flags field to retain the original representation.
-
 #### 4.2.4 Link target type
 
 ##### 4.2.4.1 fLTP Link target type
