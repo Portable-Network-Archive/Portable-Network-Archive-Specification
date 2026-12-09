@@ -324,7 +324,6 @@ The flags field MAY be omitted. An absent flags field is equivalent to `0x00`.
 | Bit mask | Meaning |
 |:---------|:--------|
 | `0x80` | The attribute is required for correct interpretation of the file (Windows `FILE_NEED_EA`). |
-| `0x01`–`0x40` | Reserved bits. |
 
 #### 4.2.4 Link target type
 
