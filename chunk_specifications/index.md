@@ -320,7 +320,6 @@ this chunk appeared after `FHED` chunk and before `FEND` chunk. this chunk can a
 | flags        | 1-byte | attribute flags (optional) |
 
 The flags field MAY be omitted. An absent flags field is equivalent to `0x00`.
-The length of the body excludes the flags field. After the body, the chunk MUST contain either zero or one byte.
 
 | Bit mask | Meaning |
 |:---------|:--------|
