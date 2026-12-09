@@ -1,5 +1,11 @@
 ## 13. Glossary
 
+**Access control list (ACL)**  
+A collection of access control entries and associated information describing access control rules for an object.
+
+**Access control entry (ACE)**  
+An individual entry in an ACL, describing permissions or other model-specific security information for a principal.
+
 **AES (Rijndael)**  
 A symmetric-key block cipher algorithm standardized as Advanced Encryption Standard (AES). Rijndael was selected as the AES algorithm and supports key sizes of 128, 192, and 256 bits. In PNA, AES with a 256-bit key and 128-bit block size is used for encryption.
 
@@ -29,6 +35,9 @@ A CRC is a type of check value designed to catch most transmission errors. A dec
 
 **Critical chunk**  
 A chunk that must be understood and processed by the decoder in order to produce a meaningful archive from a PNA file.
+
+**DACL (Discretionary access control list)**  
+An ACL component describing discretionary access control rules.
 
 **Datastream**  
 A sequence of bytes. This term is used rather than "file" to describe a byte sequence that is only a portion of a file. We also use it to emphasize that a PNA archive might be generated and consumed "on-the-fly", never appearing in a stored file at all.
@@ -85,6 +94,12 @@ PNA's PHSF chunk uses a PHC-compatible parameter string that contains only the a
 **PNA editor**  
 A program that modifies a PNA file and preserves ancillary information, including chunks that it does not recognize. Such a program must obey the rules given in Chunk Ordering Rules.
 
+**Principal**  
+An identity or a model-defined special identifier to which an ACE applies.
+
+**SACL (System access control list)**  
+An ACL component describing auditing or other model-specific system security information.
+
 **Salt**  
 A random value added to a password before hashing, to ensure that identical passwords result in different hashes and to protect against precomputed attacks such as rainbow tables.
 
@@ -98,7 +113,7 @@ A PNA archive that is divided into multiple files for easier storage or transfer
 A special file that contains a text reference to another file or directory, rather than the file contents themselves. Symbolic links are resolved at access time and can reference targets across file systems, may point to non-existent targets, and are distinct from hard links.
 
 **UTF-8**  
-A variable-width character encoding used for electronic communication, capable of encoding all possible Unicode code points. UTF-8 is the required encoding for all textual data in PNA files, including file paths.
+A variable-width character encoding used for electronic communication, capable of encoding all possible Unicode code points. UTF-8 is the required encoding for textual data in PNA files, including file paths, unless otherwise specified in §2.3.
 
 **xz**  
 A file format and software for lossless data compression, utilizing the LZMA2 algorithm. The xz format is commonly used for compressing software packages and archives in Unix-like systems.

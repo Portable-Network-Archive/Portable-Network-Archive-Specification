@@ -14,7 +14,7 @@ In some situations, it is desirable to check chunk headers (length and type code
 
 For known-length chunks such as AHED, decoders should treat an unexpected chunk length as an error. Future extensions to this specification will not add new fields to existing chunks; instead, new chunk types will be added to carry new information.
 
-Unexpected values in fields of known chunks (for example, an unexpected compression method in the FHED chunk) must be checked for and treated as errors. However, it is recommended that unexpected field values be treated as fatal errors only in critical chunks. An unexpected value in an ancillary chunk can be handled by ignoring the whole chunk as though it were an unknown chunk type. (This recommendation assumes that the chunk's CRC has been verified. In decoders that do not check CRCs, it is safer to treat any unexpected value as indicating a corrupted file.)
+Unexpected values in fields of known chunks (for example, an unexpected compression method in the FHED chunk) must be checked for and treated as errors unless the definition of the chunk permits such values (see §4.2.7.1.3). However, it is recommended that unexpected field values be treated as fatal errors only in critical chunks. An unexpected value in an ancillary chunk can be handled by ignoring the whole chunk as though it were an unknown chunk type. (This recommendation assumes that the chunk's CRC has been verified. In decoders that do not check CRCs, it is safer to treat any unexpected value as indicating a corrupted file.)
 
 ### 12.2. Text processing
 
@@ -45,3 +45,11 @@ A decoder processes an encrypted datastream with `Cipher mode = 2` (GCM, [§7.4]
 In per-entry mode, ancillary chunks are neither encrypted nor authenticated. A decoder should not, by default, apply setuid/setgid bits, capabilities, or ACLs taken from unauthenticated ancillary chunks.
 
 For use cases that require confidentiality and authenticity of metadata, solid mode is appropriate: in solid mode the whole entry is serialized inside the SDAT stream and is therefore encrypted and authenticated.
+
+### 12.5. Access control information
+
+A decoder should distinguish an unrecorded ACL, an unsupported ACL format, a malformed ACL payload, and a recorded empty ACL. An absent component does not by itself indicate that the corresponding ACL should be removed from the destination object.
+
+A decoder should select principal identity facets and resolve any disagreement between ACL and other metadata according to the target platform and policy. The specification does not define a resolution order, a conversion between ACL models, or a sequence of filesystem operations. The ability to read an ACL representation does not guarantee equivalent effective permissions on another system. A decoder should account for inherited permissions and operations on ownership and mode that may change the ACL, and should report loss of recorded semantics.
+
+See [§12.4.1](#1241-unauthenticated-metadata) for security considerations when applying ACLs from unauthenticated ancillary chunks.
