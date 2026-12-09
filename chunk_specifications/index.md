@@ -317,6 +317,17 @@ this chunk appeared after `FHED` chunk and before `FEND` chunk. this chunk can a
 | name         | n-byte | attribute name        |
 | body length  | 4-byte | length of body        |
 | body         | n-byte | attribute value       |
+| flags        | 1-byte | attribute flags (optional) |
+
+The flags field MAY be omitted. An absent flags field is equivalent to `0x00`.
+The length of the body excludes the flags field. After the body, the chunk MUST contain either zero or one byte.
+
+| Bit mask | Meaning |
+|:---------|:--------|
+| `0x80` | The attribute is required for correct interpretation of the file (Windows `FILE_NEED_EA`). |
+| `0x01`–`0x40` | Reserved bits. |
+
+Encoders MUST set reserved bits to zero when creating an attribute unless a specification defines their meaning. Editors that preserve an attribute SHOULD preserve its flags, including unknown bits. Decoders MUST NOT interpret unknown bits as known flags. A decoder that cannot restore a recorded flag SHOULD report the loss of that metadata. The flags field does not identify the originating operating system. Encoders MAY omit a zero flags field to retain the original representation.
 
 #### 4.2.4 Link target type
 
