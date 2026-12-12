@@ -317,6 +317,13 @@ this chunk appeared after `FHED` chunk and before `FEND` chunk. this chunk can a
 | name         | n-byte | attribute name        |
 | body length  | 4-byte | length of body        |
 | body         | n-byte | attribute value       |
+| flags        | 1-byte | attribute flags (optional) |
+
+The flags field MAY be omitted. An absent flags field is equivalent to `0x00`.
+
+| Bit mask | Meaning |
+|:---------|:--------|
+| `0x80` | The attribute is required for correct interpretation of the file (Windows `FILE_NEED_EA`). |
 
 #### 4.2.4 Link target type
 
