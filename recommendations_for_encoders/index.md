@@ -37,3 +37,9 @@ For GCM, an encoder:
 5. must finalize the FHED (or SHED) and PHSF chunk data before encryption begins, construct `entry_context` ([§8.3.1](../key_derivation_algorithms/index.md#831-entry_context)), and derive `K_stream`. These are known before any ciphertext is written, so this does not conflict with one-pass streaming.
 6. must split the plaintext datastream into segments as defined in [§7.5.2](../cipher_modes/index.md#752-segments), buffering one segment ahead so that the final flag is set only on the final segment.
 7. may split the resulting encrypted datastream into FDAT (or SDAT) chunks at arbitrary byte boundaries.
+
+### 11.5. Access control information
+
+An encoder that records ACL information should use the `aCLS` chunk (§4.2.7.1). It should retain the recorded ACL model and its meaningful fields. Acquisition, selection of principal identity facets and conversion between ACL models are left to the encoder.
+
+For POSIX.1e, an encoder may omit a basic three-entry access ACL represented entirely by `fMOd` when there is no default ACL. Explicit masks, named entries and default ACLs should not be discarded merely because `fMOd` is also recorded. When writing both representations, an encoder should record consistent ordinary permission bits. An encoder may use a deterministic ACE order: USER_OBJ, USER by UID, GROUP_OBJ, GROUP by GID, MASK if present, OTHER. Decoders must not require this order.
